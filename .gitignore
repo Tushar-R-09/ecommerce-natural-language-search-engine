@@ -87,3 +87,6 @@ ehthumbs.db
 .idea/
 *.sublime-project
 *.sublime-workspace
+
+CLAUDE.md
+.env

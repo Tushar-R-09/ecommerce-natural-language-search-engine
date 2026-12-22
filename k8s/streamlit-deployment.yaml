@@ -23,6 +23,10 @@ spec:
         app: streamlit
 
     spec:
+      # Pull credentials for private GHCR images (created by CI). Ignored on Kind (image is sideloaded).
+      imagePullSecrets:
+        - name: ghcr-pull
+
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000

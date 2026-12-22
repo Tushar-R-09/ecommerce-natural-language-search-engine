@@ -1,3 +1,6 @@
+# Kind-only: reads the dataset from the Kind node's hostPath mount (/mnt/data).
+# On DOKS the nodes have no dataset, so index from your machine via port-forward instead
+# (see README: "Step 4: Index Data into Qdrant (DOKS)").
 apiVersion: batch/v1
 kind: Job
 

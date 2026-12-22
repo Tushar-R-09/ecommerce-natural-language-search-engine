@@ -488,10 +488,122 @@ Test searches such as:
   kubectl rollout restart deployment/streamlit
   ```
 
+- **Delete all application resources (keeps the cluster):**
+  Deletes in reverse dependency order. Works on both Kind and DOKS.
+  ```bash
+  kubectl delete -f k8s/streamlit-hpa.yaml \
+                 -f k8s/streamlit-pdb.yaml \
+                 -f k8s/streamlit-service.yaml \
+                 -f k8s/streamlit-deployment.yaml \
+                 -f k8s/indexing-job.yaml \
+                 -f k8s/network-policy.yaml \
+                 -f k8s/qdrant-statefulset.yaml \
+                 -f k8s/qdrant-service.yaml \
+                 -f k8s/qdrant-pvc.yaml \
+                 -f k8s/configmap.yaml \
+                 --ignore-not-found
+
+  # Verify nothing is left
+  kubectl get all,pvc,configmap,networkpolicy,hpa,pdb
+  ```
+  > ⚠️ Deleting `qdrant-pvc.yaml` permanently deletes all indexed vectors (on DOKS, the backing block storage volume is deleted too).
+
 - **Delete the entire Kind cluster and cleanup:**
   ```bash
   kind delete cluster --name semantic-search
   ```
+
+---
+
+## ☁️ Cloud Kubernetes Cluster Setup (DigitalOcean DOKS)
+
+### Step 1: Create the DOKS Cluster
+```bash
+doctl kubernetes cluster create nl-search \
+  --region blr1 \
+  --node-pool "name=pool-main;size=s-2vcpu-4gb;count=2;auto-scale=true;min-nodes=2;max-nodes=3"
+```
+- **What it does:**
+  - Creates a managed Kubernetes cluster named `nl-search` in the Bangalore (`blr1`) region.
+  - Provisions a node pool `pool-main` with 2 × `s-2vcpu-4gb` nodes (2 vCPU, 4 GB RAM each).
+  - Enables autoscaling between 2 and 3 nodes based on workload.
+  - Automatically adds the cluster context to your local `kubeconfig`.
+- **Verify:**
+  ```bash
+  kubectl config current-context      # should show do-blr1-nl-search
+  kubectl get nodes                   # 2 nodes, STATUS Ready
+  kubectl top nodes                   # if this errors, run Step 2
+  ```
+
+### Step 2: Install Metrics Server
+```bash
+kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/latest/download/components.yaml
+```
+- **What it does:** Installs metrics-server in `kube-system`, which collects CPU/memory usage from each node's kubelet.
+- **Why:** Required for `kubectl top` and for the Streamlit HPA ([`k8s/streamlit-hpa.yaml`](k8s/streamlit-hpa.yaml)) to autoscale.
+- **Verify:**
+  ```bash
+  kubectl -n kube-system rollout status deployment/metrics-server
+  kubectl top nodes                   # shows CPU/memory per node (may take ~1 min)
+  ```
+
+### Step 3: Deploy via CI/CD
+Pushing to `main` builds the image, pushes it to GHCR and deploys Qdrant + Streamlit to DOKS (see [`.github/workflows/ci-cd.yaml`](.github/workflows/ci-cd.yaml)).
+
+- **Required GitHub repo secrets** (Settings → Secrets and variables → Actions):
+  | Secret | Value |
+  | :--- | :--- |
+  | `DIGITALOCEAN_ACCESS_TOKEN` | DigitalOcean API token |
+  | `DOKS_CLUSTER_NAME` | `nl-search` |
+  | `GHCR_PULL_TOKEN` | GitHub PAT with `read:packages` scope |
+- CI creates the `ghcr-pull` secret, which the Streamlit Deployment references via `imagePullSecrets`.
+- **Verify:**
+  ```bash
+  kubectl rollout status statefulset/qdrant
+  kubectl rollout status deployment/streamlit
+  kubectl get pvc qdrant-storage      # STATUS Bound (DO block storage volume)
+  ```
+
+### Step 4: Index Data into Qdrant (DOKS)
+`k8s/indexing-job.yaml` is Kind-only: it reads the dataset from a `hostPath` mount that DOKS nodes don't have. Index from your machine through a port-forward instead.
+```bash
+# Terminal 1: forward Qdrant to localhost
+kubectl port-forward svc/qdrant 6333:6333
+
+# Terminal 2: run the indexer locally (defaults to QDRANT_HOST=localhost, QDRANT_PORT=6333)
+uv run python scripts/02_create_quadrant_index.py
+```
+- **Verify:**
+  ```bash
+  curl -s localhost:6333/collections
+  ```
+- If the port-forward connection is refused, the NetworkPolicy may be blocking it. Temporarily remove it, index, then re-apply:
+  ```bash
+  kubectl delete networkpolicy qdrant-network-policy
+  uv run python scripts/02_create_quadrant_index.py
+  kubectl apply -f k8s/network-policy.yaml
+  ```
+
+### Step 5: Access the App
+```bash
+kubectl port-forward svc/streamlit 8501:8501
+# Open http://localhost:8501
+```
+
+### Teardown: Delete the DOKS Cluster
+```bash
+# 1. Delete application resources first (see "Delete all application resources" above)
+
+# 2. Delete the cluster along with its volumes and load balancers
+doctl kubernetes cluster delete nl-search --dangerous --force
+
+# 3. Verify nothing is left (avoids surprise billing)
+doctl kubernetes cluster list
+doctl compute volume list
+doctl compute load-balancer list
+```
+- `--dangerous`: also deletes the cluster's block storage volumes and load balancers. Without it, they stay behind and keep billing.
+- `--force`: skips the confirmation prompt.
 
 ---
 
