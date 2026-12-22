@@ -1,6 +1,7 @@
 from typing import Any
 
 from sentence_transformers import CrossEncoder
+
 from src.utils.config import get_config
 
 

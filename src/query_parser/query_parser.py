@@ -4,6 +4,8 @@ import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from typing import ClassVar
+
 from src.utils.config import get_config
 
 cfg = get_config()
@@ -38,7 +40,7 @@ class QueryParser:
             Apple laptop
     """
 
-    PRICE_PATTERNS = [
+    PRICE_PATTERNS: ClassVar[list[re.Pattern[str]]] = [
         # under $50
         re.compile(
             r"\bunder\s+\$?\s*(\d+(?:\.\d+)?)\s*(?:dollars?)?\b",
@@ -95,7 +97,7 @@ class QueryParser:
             self.brands: list[str] = json.load(f)
 
         if not isinstance(self.brands, list):
-            raise ValueError(
+            raise TypeError(
                 "Brand vocabulary must contain "
                 "a JSON list of brands."
             )

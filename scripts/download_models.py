@@ -1,5 +1,6 @@
 import os
-from sentence_transformers import SentenceTransformer, CrossEncoder
+
+from sentence_transformers import CrossEncoder, SentenceTransformer
 
 EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL_NAME", "BAAI/bge-base-en-v1.5")
 RERANKER_MODEL = os.getenv("RERANKER_MODEL_NAME", "cross-encoder/ms-marco-MiniLM-L-6-v2")

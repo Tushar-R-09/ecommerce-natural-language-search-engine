@@ -5,9 +5,8 @@ import time
 
 import streamlit as st
 
-from src.retriever import QdrantIndexer
 from src.reranking import CrossEncoderRanker
-
+from src.retriever import QdrantIndexer
 
 # ============================================================
 # Page configuration
@@ -460,7 +459,7 @@ if search_clicked:
                                     width=160,
                                 )
 
-                            except Exception:
+                            except Exception:  # noqa: BLE001 - any image load failure falls back to a caption
 
                                 st.caption(
                                     "Image unavailable"

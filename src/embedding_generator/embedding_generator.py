@@ -1,10 +1,12 @@
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 from sentence_transformers import SentenceTransformer
 from tqdm import tqdm
 
 from src.utils.config import get_config
-from pathlib import Path
+
 
 class EmbeddingGenerator:
 
@@ -56,7 +58,6 @@ class EmbeddingGenerator:
 
             batch_corpus.to_parquet(self._batch_path(batch_id), index=False)
 
-        return 
         
         
 

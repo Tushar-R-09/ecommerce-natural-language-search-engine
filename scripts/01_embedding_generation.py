@@ -1,9 +1,9 @@
 import pandas as pd
 from datasets import load_dataset
 
-from src.utils.config import get_config
-from src.preprocessing import build_corpus
 from src.embedding_generator import EmbeddingGenerator
+from src.preprocessing import build_corpus
+from src.utils.config import get_config
 
 cfg = get_config()
 

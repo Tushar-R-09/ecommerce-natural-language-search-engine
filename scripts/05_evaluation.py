@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 from pathlib import Path
-from src.utils.config import get_config
-from src.reranking import CrossEncoderRanker
+
 import numpy as np
 import pandas as pd
+
+from src.reranking import CrossEncoderRanker
+from src.utils.config import get_config
 
 reranker = CrossEncoderRanker()
 

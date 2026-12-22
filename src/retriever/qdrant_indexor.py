@@ -1,16 +1,13 @@
 import uuid
+
 import pandas as pd
-
 from qdrant_client import QdrantClient
-from qdrant_client.models import PointStruct
-from qdrant_client.models import Distance, VectorParams
 from qdrant_client.http import models
-
-from src.utils.config import get_config
+from qdrant_client.models import Distance, PointStruct, VectorParams
 
 from src.embedding_generator import EmbeddingGenerator
-
 from src.query_parser import QueryParser
+from src.utils.config import get_config
 
 
 class QdrantIndexer:
