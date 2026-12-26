@@ -1,14 +1,16 @@
 FROM python:3.12-slim
 
-# Set environment variables for Python and Hugging Face model cache
+# Python, Hugging Face model cache, and uv settings
+# UV_NO_CACHE: don't keep a copy of every downloaded wheel inside the image
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
-    HF_HOME=/app/.cache/huggingface
+    HF_HOME=/app/.cache/huggingface \
+    UV_NO_CACHE=1
 
 # Application directory
 WORKDIR /app
 
-# Create non-root application user
+# Create non-root application user (chown here is cheap: directories are still empty)
 RUN useradd -m -u 1000 -s /bin/bash appuser && \
     mkdir -p /app/.cache/huggingface /app/data && \
     chown -R appuser:appuser /app
@@ -16,27 +18,25 @@ RUN useradd -m -u 1000 -s /bin/bash appuser && \
 # Install uv
 RUN pip install --no-cache-dir uv
 
-# Copy dependency files first (optimizes Docker layer caching)
-COPY pyproject.toml uv.lock README.md ./
+# Everything below runs as appuser, so files are created with the right owner.
+# This avoids a final `chown -R` layer, which would duplicate the venv and models.
+USER appuser
 
-# Install project dependencies
+# Copy dependency files first (optimizes Docker layer caching)
+COPY --chown=appuser:appuser pyproject.toml uv.lock README.md ./
+
+# Install project dependencies (CPU-only PyTorch on Linux, see pyproject.toml)
 RUN uv sync --frozen --no-dev
 
 # Pre-download and cache ML models for offline resilience and fast cold-starts
-COPY scripts/download_models.py ./scripts/download_models.py
+COPY --chown=appuser:appuser scripts/download_models.py ./scripts/download_models.py
 RUN uv run python scripts/download_models.py
 
 # Copy application code
-COPY app ./app
-COPY src ./src
-COPY scripts ./scripts
-COPY brand_vocab ./brand_vocab
-
-# Ensure app ownership belongs to appuser
-RUN chown -R appuser:appuser /app
-
-# Switch to unprivileged user
-USER appuser
+COPY --chown=appuser:appuser app ./app
+COPY --chown=appuser:appuser src ./src
+COPY --chown=appuser:appuser scripts ./scripts
+COPY --chown=appuser:appuser brand_vocab ./brand_vocab
 
 # Streamlit port
 EXPOSE 8501
