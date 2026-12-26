@@ -1,8 +1,11 @@
+# Template: __DATA_DIR__ is replaced with the absolute path to ./data at cluster creation.
+# Use `make local-cluster`, or manually:
+#   sed "s|__DATA_DIR__|$(pwd)/data|" k8s/kind-config.yaml | kind create cluster --name semantic-search --config -
 kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4
 
 nodes:
   - role: control-plane
     extraMounts:
-      - hostPath: /Users/tusharrohilla/Desktop/natural_language_search_engine/data
+      - hostPath: __DATA_DIR__
         containerPath: /mnt/data

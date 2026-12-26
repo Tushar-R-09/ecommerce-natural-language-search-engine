@@ -1,13 +1,19 @@
+import time
 import uuid
 
 import pandas as pd
 from qdrant_client import QdrantClient
 from qdrant_client.http import models
+from qdrant_client.http.exceptions import ResponseHandlingException, UnexpectedResponse
 from qdrant_client.models import Distance, PointStruct, VectorParams
 
 from src.embedding_generator import EmbeddingGenerator
 from src.query_parser import QueryParser
 from src.utils.config import get_config
+
+# Retry settings for uploads over flaky links (e.g. kubectl port-forward)
+MAX_UPLOAD_RETRIES = 5
+RETRY_BASE_DELAY_SECONDS = 2
 
 
 class QdrantIndexer:
@@ -19,6 +25,7 @@ class QdrantIndexer:
         self.client = QdrantClient(
             host=self.cfg.qdrant_host,
             port=self.cfg.qdrant_port,
+            timeout=60,
         )
 
         self.collection_name = self.cfg.collection_name
@@ -110,7 +117,8 @@ class QdrantIndexer:
 
             points.append(
                 PointStruct(
-                    id=str(uuid.uuid4()),
+                    # Deterministic ID: re-uploading a batch overwrites instead of duplicating
+                    id=str(uuid.uuid5(uuid.NAMESPACE_URL, str(row["parent_asin"]))),
 
                     vector=embedding,
 
@@ -122,13 +130,32 @@ class QdrantIndexer:
                 )
             )
 
-        self.client.upsert(
-            collection_name=self.collection_name,
-            points=points,
-            wait=True,
-        )
+        self._upsert_with_retry(points)
 
         print(f"Indexed {len(points)} points")
+
+    def _upsert_with_retry(self, points: list[PointStruct]):
+
+        for attempt in range(1, MAX_UPLOAD_RETRIES + 1):
+            try:
+                self.client.upsert(
+                    collection_name=self.collection_name,
+                    points=points,
+                    wait=True,
+                )
+                return
+
+            # Connection resets / timeouts, or a 400 from a body truncated mid-upload
+            except (ResponseHandlingException, UnexpectedResponse) as e:
+                if attempt == MAX_UPLOAD_RETRIES:
+                    raise
+
+                delay = RETRY_BASE_DELAY_SECONDS * 2 ** (attempt - 1)
+                print(
+                    f"Upload failed (attempt {attempt}/{MAX_UPLOAD_RETRIES}): {e}. "
+                    f"Retrying in {delay}s..."
+                )
+                time.sleep(delay)
 
     # --------------------------------------------------
     # Index Parquet
@@ -137,7 +164,7 @@ class QdrantIndexer:
     def index_parquet(
         self,
         parquet_file: str,
-        batch_size: int = 1000,
+        batch_size: int = 256,
     ):
 
         print(f"Reading: {parquet_file}")

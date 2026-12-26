@@ -200,7 +200,7 @@ Follow these steps sequentially to deploy the entire search engine architecture 
 ### Step 1: Create the Kind Cluster with Host Data Mount
 Create a local Kubernetes cluster named `semantic-search` using the custom multi-node Kind configuration in [`k8s/kind-config.yaml`](k8s/kind-config.yaml).
 ```bash
-kind create cluster --name semantic-search --config k8s/kind-config.yaml
+sed "s|__DATA_DIR__|$(pwd)/data|" k8s/kind-config.yaml | kind create cluster --name semantic-search --config -
 ```
 - **What this does:**
   - Provisions a local Docker-in-Docker Kubernetes control-plane node.
@@ -557,6 +557,13 @@ Pushing to `main` builds the image, pushes it to GHCR and deploys Qdrant + Strea
   | `DOKS_CLUSTER_NAME` | `nl-search` |
   | `GHCR_PULL_TOKEN` | GitHub PAT with `read:packages` scope |
 - CI creates the `ghcr-pull` secret, which the Streamlit Deployment references via `imagePullSecrets`.
+- **Trigger the pipeline** (any of these):
+  ```bash
+  git push origin main                        # push a commit to main
+  gh workflow run ci-cd.yaml --ref main       # manual run, no commit needed
+  gh run watch                                # follow the run
+  ```
+  Or GitHub → **Actions** → **CI/CD Pipeline** → **Run workflow**.
 - **Verify:**
   ```bash
   kubectl rollout status statefulset/qdrant
@@ -567,16 +574,18 @@ Pushing to `main` builds the image, pushes it to GHCR and deploys Qdrant + Strea
 ### Step 4: Index Data into Qdrant (DOKS)
 `k8s/indexing-job.yaml` is Kind-only: it reads the dataset from a `hostPath` mount that DOKS nodes don't have. Index from your machine through a port-forward instead.
 ```bash
-# Terminal 1: forward Qdrant to localhost
-kubectl port-forward svc/qdrant 6333:6333
+# Terminal 1: forward Qdrant to localhost (auto-restarts if the tunnel drops)
+while true; do kubectl port-forward svc/qdrant 6333:6333; sleep 1; done
 
 # Terminal 2: run the indexer locally (defaults to QDRANT_HOST=localhost, QDRANT_PORT=6333)
 uv run python scripts/02_create_quadrant_index.py
 ```
 - **Verify:**
   ```bash
-  curl -s localhost:6333/collections
+  curl -s localhost:6333/collections/semantic_search | grep -o '"points_count":[0-9]*'   # expect 100000
   ```
+- Large uploads can reset the port-forward tunnel (`Connection reset by peer`). The indexer handles this: it retries failed batches with backoff, uploads in batches of 256, and uses deterministic point IDs (`uuid5(parent_asin)`) so retries never create duplicates. The restart loop in Terminal 1 brings the tunnel back within the retry window.
+- Each run recreates the collection and starts from row 0.
 - If the port-forward connection is refused, the NetworkPolicy may be blocking it. Temporarily remove it, index, then re-apply:
   ```bash
   kubectl delete networkpolicy qdrant-network-policy
@@ -604,6 +613,39 @@ doctl compute load-balancer list
 ```
 - `--dangerous`: also deletes the cluster's block storage volumes and load balancers. Without it, they stay behind and keep billing.
 - `--force`: skips the confirmation prompt.
+- Deletion is asynchronous: worker droplets and the Qdrant volume can stay listed for 1–3 minutes after the command returns (the volume is removed only after its droplet is gone). Re-check before assuming something leaked:
+  ```bash
+  doctl compute droplet list
+  doctl compute volume list
+  ```
+- To keep the vectors, delete without `--dangerous`: the volume survives but keeps billing (~$0.50/month), and attaching it to a new cluster is a manual step.
+
+### Redeploy from Scratch (after Teardown)
+CI/CD restores the app, but these steps are **not** automated:
+
+| Step | Why it's manual |
+| :--- | :--- |
+| Create the cluster with the **same name** (`nl-search`) | CI finds the cluster via the `DOKS_CLUSTER_NAME` secret. A different name means updating that secret |
+| Install metrics-server | Not part of the pipeline. Without it, the HPA can't scale and `kubectl top` fails |
+| Re-index the data | `--dangerous` deletes the Qdrant volume, so all vectors are lost. The app runs but returns no results until re-indexed |
+
+```bash
+# 1. Create the cluster
+doctl kubernetes cluster create nl-search \
+  --region blr1 \
+  --node-pool "name=pool-main;size=s-2vcpu-4gb;count=2;auto-scale=true;min-nodes=2;max-nodes=3"
+
+# 2. Install metrics-server
+kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/latest/download/components.yaml
+
+# 3. Trigger CI/CD
+gh workflow run ci-cd.yaml --ref main && gh run watch
+
+# 4. Re-index (two terminals)
+while true; do kubectl port-forward svc/qdrant 6333:6333; sleep 1; done   # terminal 1
+uv run python scripts/02_create_quadrant_index.py                         # terminal 2
+```
+- If a deploy fails at **Configure Kubeconfig** or pods show `ImagePullBackOff`, a token may have expired. Regenerate it and update the secret: `gh secret set DIGITALOCEAN_ACCESS_TOKEN` / `gh secret set GHCR_PULL_TOKEN`.
 
 ---
 
